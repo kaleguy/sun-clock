@@ -1,0 +1,31 @@
+import SwiftUI
+
+enum BackgroundMode: String, CaseIterable, Identifiable {
+    case darkBlue
+    case black
+    case daylight
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .darkBlue: return "Dark Blue"
+        case .black: return "Black"
+        case .daylight: return "Daylight"
+        }
+    }
+
+    var next: BackgroundMode {
+        let all = BackgroundMode.allCases
+        let index = all.firstIndex(of: self) ?? 0
+        return all[(index + 1) % all.count]
+    }
+}
+
+/// Keys match the web version's `localStorage` keys so the names stay
+/// recognisable across platforms.
+enum SettingsKey {
+    static let backgroundMode = "sunClock_bgMode"
+    static let showWeather = "sunClock_showWeather"
+    static let cityIndex = "sunClock_cityIndex"
+}
