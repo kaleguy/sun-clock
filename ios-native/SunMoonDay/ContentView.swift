@@ -4,6 +4,7 @@ struct ContentView: View {
     @AppStorage(SettingsKey.cityIndex) private var cityIndex = City.defaultIndex
     @AppStorage(SettingsKey.backgroundMode) private var backgroundModeRaw = BackgroundMode.darkBlue.rawValue
     @AppStorage(SettingsKey.showWeather) private var showWeather = false
+    @AppStorage(SettingsKey.page) private var page = AppPage.clock
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -28,6 +29,15 @@ struct ContentView: View {
 
     private var sunTimes: Astronomy.SunTimes {
         Astronomy.sunTimes(dayOfYear: Astronomy.dayOfYear(now), latitude: city.latitude)
+    }
+
+    /// Sunrise and sunset as the clock reads them, for the tree screen, whose
+    /// sun has to be at the top of the dial when the real one is overhead.
+    private var clockSunTimes: Astronomy.SunTimes {
+        let solar = sunTimes
+        guard solar.dayLength > 0, solar.dayLength < 24 else { return solar }
+        let shift = Astronomy.solarNoonShift(date: now, longitude: city.longitude)
+        return Astronomy.SunTimes(sunrise: solar.sunrise + shift, sunset: solar.sunset + shift)
     }
 
     private var moonTimes: Astronomy.MoonTimes {
@@ -69,41 +79,21 @@ struct ContentView: View {
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.5), value: sky.color)
 
-            GeometryReader { geometry in
-                let isShort = geometry.size.height < 750
-                let dialWidth = geometry.size.width * (isShort ? 0.72 : 0.85)
+            TabView(selection: $page) {
+                clockScreen
+                    .tag(AppPage.clock)
 
-                VStack(spacing: -16) {
-                    Text(TimeFormatting.longDate(now))
-                        .font(.system(size: isShort ? 34 : 42, weight: .ultraLight))
-                        .foregroundStyle(sky.dateColor)
-                        .padding(.top, 8)
-                        .padding(.bottom, 24)
-
-                    EarthDialView(
-                        sunrise: sunTimes.sunrise,
-                        sunset: sunTimes.sunset,
-                        moonPhase: moonPhase,
-                        sky: sky,
-                        weatherSymbol: showWeather ? weather.symbolName : nil,
-                        isPaused: scenePhase != .active,
-                        onTapDial: { presentedSheet = .day },
-                        onTapWeather: { presentedSheet = .weather }
-                    )
-                    .frame(width: dialWidth, height: dialWidth)
-
-                    OrbitView(
-                        orbitAngle: orbitAngle,
-                        sky: sky,
-                        isSouthernHemisphere: city.isSouthernHemisphere,
-                        onTapSun: { presentedSheet = .season }
-                    )
-                    .frame(width: dialWidth, height: dialWidth)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                TreeScreen(
+                    hour: decimalHours, sunTimes: clockSunTimes, moonPhase: moonPhase, sky: sky,
+                    onTapMoon: { presentedSheet = .day }
+                )
+                    .tag(AppPage.tree)
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            // The tree screen's sky runs to the edges of the display.
+            .ignoresSafeArea()
 
-            infoButton
+            pageIndicator
         }
         // Keeps the status bar legible when the daylight sky turns white.
         .preferredColorScheme(sky.isBright ? .light : .dark)
@@ -140,6 +130,70 @@ struct ContentView: View {
             case .weather:
                 WeatherSheet(cityName: city.name, periods: weather.periods)
             }
+        }
+    }
+
+    // MARK: - Screens
+
+    /// The date, the day dial and the orbit: the app's original single screen.
+    private var clockScreen: some View {
+        ZStack {
+            GeometryReader { geometry in
+                let isShort = geometry.size.height < 750
+                let dialWidth = geometry.size.width * (isShort ? 0.72 : 0.85)
+
+                VStack(spacing: -16) {
+                    Text(TimeFormatting.longDate(now))
+                        .font(.system(size: isShort ? 34 : 42, weight: .ultraLight))
+                        .foregroundStyle(sky.dateColor)
+                        .padding(.top, 8)
+                        .padding(.bottom, 24)
+
+                    EarthDialView(
+                        sunrise: sunTimes.sunrise,
+                        sunset: sunTimes.sunset,
+                        moonPhase: moonPhase,
+                        sky: sky,
+                        weatherSymbol: showWeather ? weather.symbolName : nil,
+                        isPaused: scenePhase != .active,
+                        onTapDial: { presentedSheet = .day },
+                        onTapWeather: { presentedSheet = .weather }
+                    )
+                    .frame(width: dialWidth, height: dialWidth)
+
+                    OrbitView(
+                        orbitAngle: orbitAngle,
+                        sky: sky,
+                        isSouthernHemisphere: city.isSouthernHemisphere,
+                        onTapSun: { presentedSheet = .season }
+                    )
+                    .frame(width: dialWidth, height: dialWidth)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+
+            infoButton
+        }
+    }
+
+    // MARK: - Chrome
+
+    /// A pair of dots hinting that the screens can be swiped. Drawn over the
+    /// pager so it stays put while the pages move.
+    private var pageIndicator: some View {
+        VStack {
+            Spacer()
+            HStack(spacing: 8) {
+                ForEach(AppPage.allCases) { item in
+                    Circle()
+                        .fill(sky.chromeColor.opacity(item == page ? 1 : 0.4))
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: page)
+            .padding(.bottom, 28)
+            // The pager itself is already an accessibility page control.
+            .accessibilityHidden(true)
         }
     }
 

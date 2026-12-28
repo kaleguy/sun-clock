@@ -22,10 +22,19 @@ enum BackgroundMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// The app's top-level screens, in the order they are swiped through.
+enum AppPage: String, CaseIterable, Identifiable {
+    case clock
+    case tree
+
+    var id: String { rawValue }
+}
+
 /// Keys match the web version's `localStorage` keys so the names stay
 /// recognisable across platforms.
 enum SettingsKey {
     static let backgroundMode = "sunClock_bgMode"
     static let showWeather = "sunClock_showWeather"
     static let cityIndex = "sunClock_cityIndex"
+    static let page = "sunClock_page"
 }

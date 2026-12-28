@@ -63,6 +63,20 @@ enum Astronomy {
         return SunTimes(sunrise: 12 - omega / 15, sunset: 12 + omega / 15)
     }
 
+    /// How many hours after 12:00 on the clock the sun is highest.
+    ///
+    /// `sunTimes` is in solar time, centred on 12:00. The clock differs from
+    /// it by daylight saving, by where the place sits in its time zone, and by
+    /// the equation of time: in New York in June the sun peaks near 1 PM.
+    /// Returns 0 when the place is clearly not in the clock's time zone.
+    static func solarNoonShift(date: Date, longitude: Double, timeZone: TimeZone = .current) -> Double {
+        let b = 2 * Double.pi * (Double(dayOfYear(date)) - 81) / 364
+        let equationOfTime = 9.87 * sin(2 * b) - 7.53 * cos(b) - 1.5 * sin(b)
+        let zone = Double(timeZone.secondsFromGMT(for: date)) / 3600
+        let shift = zone - longitude / 15 - equationOfTime / 60
+        return abs(shift) <= 3 ? shift : 0
+    }
+
     // MARK: - Moon
 
     struct MoonTimes {
