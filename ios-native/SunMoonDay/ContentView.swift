@@ -85,6 +85,7 @@ struct ContentView: View {
 
                 TreeScreen(
                     hour: decimalHours, sunTimes: clockSunTimes, moonPhase: moonPhase, sky: sky,
+                    latitude: city.latitude, dayOfYear: Astronomy.dayOfYear(now), moonTimes: moonTimes,
                     onTapMoon: { presentedSheet = .day }
                 )
                     .tag(AppPage.tree)

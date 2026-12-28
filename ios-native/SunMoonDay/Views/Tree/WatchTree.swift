@@ -42,17 +42,33 @@ enum WatchTree {
             // The middle strands stand tallest; the outer ones stop lower and
             // lean out, towards the boughs they hand over to.
             let top = 3.6 - 2.3 * f * f + (wobble - 0.5) * 0.7 - u
-            let foot = -10.2
-            var strand: [WoodPoint] = []
+            // Each strand ends in a toe: at the foot it turns outwards, the
+            // outer strands almost level and the middle ones straight down,
+            // and thins to a point lying along the roots beneath it. That is
+            // what joins trunk to roots without a blunt end.
+            let base = -7.9 - 0.5 * (1 - f * f)
+            let lean = f * 80 * Double.pi / 180
+            let toeSteps = 14
+            var toe: [WoodPoint] = []
+            var x = f * 2.9, y = base
+            for step in 1...toeSteps {
+                let q = Double(step) / Double(toeSteps)
+                let angle = lean * pow(q, 0.7) + 0.12 * sin(q * 5 + Double(i) * 2.3)
+                let stride = (2.3 + 0.9 * wobble) / Double(toeSteps)
+                x += sin(angle) * stride
+                y -= cos(angle) * stride
+                toe.append(WoodPoint(x: x, y: y, w: 1.25 * pow(1 - q, 0.8) + 0.08))
+            }
+            var strand: [WoodPoint] = toe.reversed()
             let steps = 28
             for step in 0...steps {
                 let t = Double(step) / Double(steps)
-                let waist = smooth(t / 0.38)
+                let waist = smooth(t / 0.32)
                 let fan = smooth((t - 0.72) / 0.28)
-                var x = f * (3.3 * (1 - waist) + 1.75 * waist) + f * 1.0 * fan
+                var x = f * (2.9 * (1 - waist) + 1.75 * waist) + f * 1.0 * fan
                 x += 0.16 * sin(t * 4.2 + Double(i) * 1.9) * waist
                 let w = (1.25 - 0.3 * waist) * (1 - 0.72 * smooth((t - 0.74) / 0.26))
-                strand.append(WoodPoint(x: x, y: foot + (top - foot) * t, w: w))
+                strand.append(WoodPoint(x: x, y: base + (top - base) * t, w: w))
             }
             strands.append(strand)
         }
@@ -61,62 +77,77 @@ enum WatchTree {
 
     // MARK: - Roots
 
-    /// Roots that wander like real ones: each leaves the foot of the trunk,
-    /// meanders as it thins, and forks into finer roots that fork again.
-    /// They come in matched pairs, each side with its own wander.
+    /// Roots that wander like real ones. Each swells out of the foot of the
+    /// trunk, snakes from side to side as it thins, and splits in Y forks
+    /// where both arms bend away from each other; the arms split once more
+    /// into fine rootlets. They come in matched pairs, each side with its own
+    /// wander, so the tree stays balanced without being mirrored.
     static let roots: [[WoodPoint]] = {
         var lines: [[WoodPoint]] = []
         // Lean from straight down in degrees, length, how far it curls up.
         let plan: [(Double, Double, Double)] = [
-            (88, 11.0, 0.55), (76, 11.4, 0.42), (63, 10.6, 0.30), (50, 9.6, 0.18),
-            (37, 8.6, 0.08), (24, 7.4, 0.0), (11, 6.6, -0.05),
+            (84, 11.2, 0.30), (71, 11.6, 0.22), (58, 11.0, 0.12), (45, 10.0, 0.04),
+            (32, 9.0, -0.04), (20, 7.8, -0.06), (8, 6.8, 0.0),
         ]
         for (index, (lean, length, curl)) in plan.enumerated() {
             for side in [1.0, -1.0] {
                 let seed = Double(index) * 7.3 + side * 1.7
                 grow(
                     root: (x: side * (2.6 - 0.35 * Double(index)), y: -7.7 - 0.32 * Double(index)),
-                    heading: (lean + (noise(seed) - 0.5) * 6) * .pi / 180,
+                    heading: (lean + (noise(seed) - 0.5) * 8) * .pi / 180,
                     side: side,
-                    length: length * (0.92 + 0.16 * noise(seed + 2)),
-                    curl: curl, width: 0.62 - 0.03 * Double(index),
+                    length: length * (0.90 + 0.2 * noise(seed + 2)),
+                    curl: curl, width: 0.72 - 0.035 * Double(index),
                     depth: 0, seed: seed, into: &lines
                 )
             }
         }
-        grow(root: (0, -9.7), heading: 0.04, side: 1, length: 5.4, curl: 0, width: 0.5, depth: 0, seed: 91, into: &lines)
+        grow(root: (0, -9.7), heading: 0.05, side: 1, length: 5.6, curl: 0, width: 0.5, depth: 0, seed: 91, into: &lines)
         return lines
     }()
 
     /// `heading` is measured from straight down, outward on the root's side.
     private static func grow(root start: (x: Double, y: Double), heading: Double, side: Double, length: Double, curl: Double, width: Double, depth: Int, seed: Double, into lines: inout [[WoodPoint]]) {
-        let steps = max(10, Int(length * 3.2))
+        let steps = max(12, Int(length * 4))
         let stride = length / Double(steps)
-        var x = start.x, y = start.y, angle = heading
+        var x = start.x, y = start.y
         var line: [WoodPoint] = []
-        // Places along the root where a finer one forks off.
-        let forks = depth < 2 ? (depth == 0 ? [0.30, 0.52, 0.72] : [0.45]) : []
+
+        // Where it forks: fewer times the finer it is.
+        let forks: [Double] = [[0.26, 0.48, 0.70], [0.34, 0.64], []][min(depth, 2)]
+        // A slow snaking, one to two full bends along the root, plus a finer
+        // wobble. Both grow towards the tip, where a root is free to stray.
+        let bends = 1.0 + 1.1 * noise(seed + 9)
+        let swing = (0.34 + 0.30 * noise(seed + 4)) * (noise(seed + 6) < 0.5 ? -1.0 : 1.0)
         let phase = noise(seed + 5) * 6.28
-        let wander = 0.5 + 0.5 * noise(seed + 9)
+        // Each fork knocks the parent the other way, making a Y, not a twig.
+        var kink = 0.0
 
         for step in 0...steps {
             let t = Double(step) / Double(steps)
-            let w = width * pow(1 - t, 1.15) + 0.045
+            // Swollen where it leaves the trunk, then a long even taper.
+            let buttress = depth == 0 ? 1 + 0.7 * exp(-t * 10) : 1
+            let w = width * buttress * pow(1 - t, 1.1) + 0.04
             line.append(WoodPoint(x: x, y: y, w: w))
 
+            var angle = heading + curl * 1.6 * t * t + kink
+            angle += swing * sin(t * 6.28 * bends + phase) * (0.35 + 0.65 * t)
+            angle += 0.10 * sin(t * 31 + phase * 3) * t
+            // Roots stay in the earth: none turns far back towards the sky.
+            angle = min(max(angle, -0.5), depth == 0 ? 1.75 : 2.0)
+
             for (n, at) in forks.enumerated() where step == Int(at * Double(steps)) {
-                let turn = ((n + depth + Int(seed)) % 2 == 0 ? 1.0 : -1.0) * (0.38 + 0.25 * noise(seed + Double(n) * 3.3))
+                let away = (n + depth + Int(seed * 3)) % 2 == 0 ? 1.0 : -1.0
+                let turn = away * (0.42 + 0.3 * noise(seed + Double(n) * 3.3))
+                kink -= turn * 0.38
                 grow(
                     root: (x, y), heading: angle + turn, side: side,
-                    length: length * (1 - t) * (0.55 + 0.25 * noise(seed + Double(n))),
-                    curl: curl * 0.6 + turn * 0.25, width: w * 0.8,
+                    length: length * (1 - t) * (0.62 + 0.3 * noise(seed + Double(n))),
+                    curl: curl * 0.5 + turn * 0.3, width: w * 0.72,
                     depth: depth + 1, seed: seed * 1.7 + Double(n) * 11.1 + 3, into: &lines
                 )
             }
 
-            // The heading drifts upward for a spreading root and sways as it goes.
-            let sway = wander * 0.11 * cos(t * 9.5 + phase) + 0.07 * cos(t * 23 + phase * 2)
-            angle += (curl * 3 * t / Double(steps)) + sway * (10.0 / Double(steps))
             x += side * sin(angle) * stride
             y -= cos(angle) * stride
         }

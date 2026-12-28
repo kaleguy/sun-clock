@@ -4,8 +4,8 @@ import SwiftUI
 /// back in overnight. Behind it, filling the screen, is a 24-hour face: the
 /// daylight hours are a wedge of sky meeting the night at the dial's centre.
 ///
-/// The time and moon-phase sliders and the leaf toggle below are design aids;
-/// they will go once the look is settled.
+/// The small play control at the lower right of the dial runs the day
+/// through from the present moment.
 struct TreeScreen: View {
     /// The real time of day, in decimal hours.
     var hour: Double
@@ -13,13 +13,22 @@ struct TreeScreen: View {
     /// 0 new, 0.5 full.
     var moonPhase: Double
     var sky: Sky
+    /// For the year band: where on Earth, and the day of the year.
+    var latitude: Double = 40.7
+    var dayOfYear: Int = 1
+    /// For the strip of today's sky; without it the strip is left out.
+    var moonTimes: Astronomy.MoonTimes?
     var onTapMoon: () -> Void = {}
 
-    /// Set while the slider is being used; nil follows the real time.
+    /// Set while the day is being played through; nil follows the real time.
     @State private var scrubHour: Double? = Self.launchHour
     @State private var showLeaves = Self.launchLeaves
-    /// Set while the phase slider is being used; nil follows the real moon.
     @State private var scrubPhase: Double? = Self.launchPhase
+    /// The run through the day, while it is playing.
+    @State private var cycle: Task<Void, Never>?
+
+    /// The little clock card, opened by tapping the sun or the night ember.
+    @State private var showClock = UserDefaults.standard.bool(forKey: "treeClock")
 
     private var shownPhase: Double { scrubPhase ?? moonPhase }
     private var daylight: Double {
@@ -28,6 +37,17 @@ struct TreeScreen: View {
 
     private var shownHour: Double { scrubHour ?? hour }
 
+    /// The tree is lit from wherever the sun stands on the ring; as the sky
+    /// darkens the light swings round to the moon, upper right.
+    private var light: TreeLight {
+        let noon = (sunTimes.sunrise + sunTimes.sunset) / 2
+        let sun = polarToCartesian(.zero, radius: 1, angle: hourToAngle(shownHour + 24 - noon))
+        let day = daylight
+        let x = lerp(0.53, Double(sun.x), day), y = lerp(-0.85, Double(sun.y), day)
+        let length = max(0.0001, hypot(x, y))
+        return TreeLight(direction: CGVector(dx: x / length, dy: y / length), day: day)
+    }
+
     private var growth: Double {
         TreeGrowth.share(hour: shownHour, sunrise: sunTimes.sunrise, sunset: sunTimes.sunset)
     }
@@ -35,8 +55,10 @@ struct TreeScreen: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size
-            let radius = min(size.width, size.height) * 0.40
-            let centre = CGPoint(x: size.width / 2, y: size.height * 0.45)
+            let radius = min(size.width, size.height) * 0.44
+            // The dial sits high, leaving the foot of the screen for the year.
+            let centre = CGPoint(x: size.width / 2, y: size.height * 0.40)
+            let foot = centre.y + radius
 
             ZStack {
                 // Night and day run to the edges of the screen; the dial is
@@ -46,7 +68,7 @@ struct TreeScreen: View {
                     centre: centre, radius: radius
                 )
 
-                TreeView(growth: growth, palette: TreePalette(), showLeaves: showLeaves)
+                TreeView(growth: growth, palette: TreePalette(), showLeaves: showLeaves, light: light)
                     .clipShape(Circle())
                     .frame(width: radius * 2, height: radius * 2)
                     .position(centre)
@@ -68,13 +90,84 @@ struct TreeScreen: View {
                 .accessibilityHint("Shows moonrise and moonset")
                 .position(moonPlace(centre: centre, radius: radius))
 
-                scrubber
-                    .padding(.horizontal, 32)
-                    .frame(width: size.width)
-                    .position(x: size.width / 2, y: centre.y + radius + 100)
+                // The sun, or the ember that stands in for it at night, opens
+                // a small clock showing the time on an ordinary dial.
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { showClock.toggle() }
+                } label: {
+                    Color.clear
+                        .frame(width: max(48, radius * 0.34), height: max(48, radius * 0.34))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Time")
+                .accessibilityValue(spokenTime)
+                .accessibilityHint("Shows a clock")
+                .position(polarToCartesian(centre, radius: radius, angle: sunAngle))
+
+                if showClock {
+                    // Anywhere else puts the card away again.
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showClock = false } }
+                        .accessibilityHidden(true)
+
+                    ClockCard(hour: shownHour)
+                        .frame(width: radius * 0.72, height: radius * 0.72)
+                        .position(x: centre.x - radius * 0.80, y: centre.y - radius * 1.27)
+                        .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { showClock = false } }
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .accessibilityLabel("Clock")
+                        .accessibilityValue(spokenTime)
+                }
+
+                // Below the dial, the year: how much daylight each day has.
+                YearBand(latitude: latitude, dayOfYear: dayOfYear)
+                    .frame(width: size.width - 48, height: radius * 0.60)
+                    .position(x: size.width / 2, y: foot + (size.height - foot) * 0.27)
+
+                // And below that, today: the moon and sun over the horizon.
+                if let moonTimes {
+                    SkyStrip(hour: shownHour, sunTimes: sunTimes, moonTimes: moonTimes, moonPhase: shownPhase)
+                        .frame(width: size.width - 48, height: radius * 0.60)
+                        .position(x: size.width / 2, y: foot + (size.height - foot) * 0.61)
+                }
+
+                // A quiet control at the lower right of the dial plays the
+                // whole day through, starting and ending at the present.
+                Button(action: toggleCycle) {
+                    Image(systemName: cycle == nil ? "play.fill" : "stop.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.38))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(cycle == nil ? "Play the day" : "Stop")
+                .accessibilityHint("Runs through twenty-four hours from now")
+                .position(x: centre.x + radius * 0.86, y: centre.y + radius * 0.86)
             }
         }
         .ignoresSafeArea()
+        .onAppear {
+            if UserDefaults.standard.bool(forKey: "treeCycle"), cycle == nil { toggleCycle() }
+        }
+        .onDisappear {
+            cycle?.cancel()
+            cycle = nil
+        }
+    }
+
+    /// Where the sun, or its ember, stands on the ring.
+    private var sunAngle: Double {
+        hourToAngle(shownHour + 24 - (sunTimes.sunrise + sunTimes.sunset) / 2)
+    }
+
+    /// The time in words, for VoiceOver only; nothing on screen shows digits.
+    private var spokenTime: String {
+        let minutes = Int((shownHour * 60).rounded()) % 1440
+        let h = minutes / 60, m = minutes % 60
+        return String(format: "%d:%02d %@", h % 12 == 0 ? 12 : h % 12, m, h < 12 ? "AM" : "PM")
     }
 
     /// Up and to the right of the dial, kept inside the sky when the days
@@ -93,72 +186,38 @@ struct TreeScreen: View {
 
     // MARK: - Scrubber
 
-    private var scrubber: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 16) {
-                Text(Self.clock(shownHour))
-                    .monospacedDigit()
-                Spacer()
-                Text(phase)
-                Button {
-                    showLeaves.toggle()
-                } label: {
-                    Image(systemName: showLeaves ? "leaf.fill" : "leaf")
-                }
-                .accessibilityLabel(showLeaves ? "Hide leaves" : "Show leaves")
-                if scrubHour != nil {
-                    Button("Now") {
-                        withAnimation(.easeInOut(duration: 1.2)) { scrubHour = nil }
-                    }
-                }
+    // MARK: A day in a few seconds
+
+    /// Runs the dial through twenty-four hours from the present moment and
+    /// comes to rest where it began. Tapping again stops it.
+    private func toggleCycle() {
+        if let running = cycle {
+            running.cancel()
+            cycle = nil
+            scrubHour = nil
+            return
+        }
+        let start = hour
+        cycle = Task { @MainActor in
+            let began = Date()
+            let duration = 18.0
+            while !Task.isCancelled {
+                let p = Date().timeIntervalSince(began) / duration
+                if p >= 1 { break }
+                // Eases away from now and back into it.
+                let eased = p * p * (3 - 2 * p) * 0.35 + p * 0.65
+                scrubHour = (start + 24 * eased).truncatingRemainder(dividingBy: 24)
+                try? await Task.sleep(nanoseconds: 16_000_000)
             }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(.white.opacity(0.7))
-
-            Slider(
-                value: Binding(get: { shownHour }, set: { scrubHour = $0 }),
-                in: 0...24,
-                step: 1.0 / 12
-            )
-            .tint(.white.opacity(0.6))
-
-            // Moon phase, for trying the moon out.
-            HStack(spacing: 16) {
-                Text("Moon")
-                Spacer()
-                Text(Astronomy.moonPhaseName(shownPhase).name)
-                if scrubPhase != nil {
-                    Button("Today") { scrubPhase = nil }
-                }
+            if !Task.isCancelled {
+                scrubHour = nil
+                cycle = nil
             }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(.white.opacity(0.7))
-            .padding(.top, 10)
-
-            Slider(value: Binding(get: { shownPhase }, set: { scrubPhase = $0 }), in: 0...1)
-                .tint(.white.opacity(0.6))
         }
     }
 
-    private var phase: String {
-        if growth >= 0.999 { return "Full" }
-        if growth <= 0.001 { return "Resting" }
-        let h = shownHour
-        let growing = h >= sunTimes.sunrise && h < sunTimes.sunset
-        return growing ? "Growing" : "Folding in"
-    }
-
-    private static func clock(_ hour: Double) -> String {
-        let minutes = Int((hour * 60).rounded()) % (24 * 60)
-        var h = minutes / 60
-        let m = minutes % 60
-        let meridiem = h < 12 ? "AM" : "PM"
-        h = h % 12
-        if h == 0 { h = 12 }
-        return String(format: "%d:%02d %@", h, m, meridiem)
-    }
-
-    /// Overridden only by launch arguments, for reviewing the tree's stages.
+    /// Overridden only by launch arguments (-treeHour, -treeMoon, -treeLeaves,
+    /// -treeClock, -treeCycle), for reviewing the tree's stages.
     private static var launchHour: Double? {
         guard UserDefaults.standard.object(forKey: "treeHour") != nil else { return nil }
         return UserDefaults.standard.double(forKey: "treeHour")
@@ -251,6 +310,23 @@ private struct DialFace: View {
                 layer.clip(to: night)
                 layer.stroke(ring, with: .color(ringColour), lineWidth: 1.5)
             }
+
+            // Once the sun is down, a small ember carries on round the ring
+            // in its place, so the hour can still be read through the night.
+            let h = hour.truncatingRemainder(dividingBy: 24)
+            let down = h > sunset ? min(h - sunset, sunrise + 24 - h) : (h < sunrise ? min(sunrise - h, h + 24 - sunset) : 0)
+            let ember = smooth(down / 0.4)
+            if ember > 0 {
+                let at = polarToCartesian(centre, radius: radius, angle: angle(hour))
+                let r = radius * 0.026
+                let glow = Path(ellipseIn: CGRect(x: at.x - r * 2.4, y: at.y - r * 2.4, width: r * 4.8, height: r * 4.8))
+                context.fill(glow, with: .radialGradient(
+                    Gradient(colors: [Self.sunLow.opacity(0.45 * ember), Self.sunLow.opacity(0)]),
+                    center: at, startRadius: r * 0.6, endRadius: r * 2.4
+                ))
+                let dot = Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2))
+                context.fill(dot, with: .color(Self.sunLow.opacity(ember)))
+            }
         }
     }
 
@@ -307,7 +383,7 @@ private struct DialFace: View {
 }
 
 /// How light the sky is: 0 at night, 1 in full daylight.
-private enum SkyLight {
+enum SkyLight {
     static func share(hour: Double, sunrise: Double, sunset: Double) -> Double {
         func smooth(_ x: Double) -> Double {
             let t = min(max(x, 0), 1)
@@ -321,7 +397,7 @@ private enum SkyLight {
 
 /// The moon in its phase, cut in the same manner as the sun: the lit part a
 /// plain pale shape outlined in ink, the dark part hatched, with a soft halo.
-private struct MoonBadge: View {
+struct MoonBadge: View {
     var phase: Double
 
     private static let ink = Color(red: 0.24, green: 0.12, blue: 0.04)
@@ -368,7 +444,7 @@ private struct MoonBadge: View {
 
 /// A sun in the manner of an old woodcut: a plain disc with straight rays
 /// and wavy flames by turns, all outlined in dark ink.
-private enum WoodcutSun {
+enum WoodcutSun {
     private static let ink = Color(red: 0.24, green: 0.12, blue: 0.04)
 
     static func draw(in context: inout GraphicsContext, at centre: CGPoint, disc r: Double, colour: Color) {
@@ -409,7 +485,7 @@ private enum WoodcutSun {
     }
 }
 
-private extension Color {
+extension Color {
     /// Blends toward another colour in sRGB.
     func mixed(with other: Color, _ t: Double) -> Color {
         let a = UIColor(self), b = UIColor(other)
@@ -458,5 +534,59 @@ enum TreeGrowth {
     ZStack {
         SkyPalette.staticDarkBlue.color.ignoresSafeArea()
         TreeScreen(hour: 15, sunTimes: Astronomy.SunTimes(sunrise: 7.2, sunset: 16.5), moonPhase: 0.3, sky: SkyPalette.staticDarkBlue)
+    }
+}
+
+// MARK: - Clock card
+
+/// A small twelve-hour clock in the woodcut manner of the sun and moon: a
+/// cream face, ink ticks and two ink hands. No numerals.
+private struct ClockCard: View {
+    /// Decimal hours, 0 to 24.
+    var hour: Double
+
+    private static let ink = Color(red: 0.24, green: 0.12, blue: 0.04)
+    private static let face = Color(red: 0.97, green: 0.94, blue: 0.80)
+    private static let gold = Color(red: 1.0, green: 0.78, blue: 0.40)
+
+    var body: some View {
+        Canvas { context, size in
+            let side = min(size.width, size.height)
+            let card = Path(roundedRect: CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1), cornerRadius: side * 0.2)
+            context.fill(card, with: .color(Color(red: 0.07, green: 0.09, blue: 0.16).opacity(0.94)))
+            context.stroke(card, with: .color(.white.opacity(0.28)), lineWidth: 1)
+
+            let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+            let r = side * 0.40
+            let dial = Path(ellipseIn: CGRect(x: centre.x - r, y: centre.y - r, width: r * 2, height: r * 2))
+            context.fill(dial, with: .color(Self.face))
+            context.stroke(dial, with: .color(Self.ink), lineWidth: max(1.5, r * 0.07))
+
+            // Twelve ticks, the quarters longer and heavier.
+            for tick in 0..<12 {
+                let angle = Double(tick) * 30 - 90
+                let quarter = tick % 3 == 0
+                var mark = Path()
+                mark.move(to: polarToCartesian(centre, radius: r * (quarter ? 0.70 : 0.78), angle: angle))
+                mark.addLine(to: polarToCartesian(centre, radius: r * 0.88, angle: angle))
+                context.stroke(mark, with: .color(Self.ink), style: StrokeStyle(lineWidth: r * (quarter ? 0.07 : 0.04), lineCap: .round))
+            }
+
+            func hand(turns: Double, length: Double, width: Double) {
+                let angle = turns * 360 - 90
+                var path = Path()
+                path.move(to: polarToCartesian(centre, radius: r * -0.12, angle: angle))
+                path.addLine(to: polarToCartesian(centre, radius: r * length, angle: angle))
+                context.stroke(path, with: .color(Self.ink), style: StrokeStyle(lineWidth: r * width, lineCap: .round))
+            }
+            hand(turns: hour.truncatingRemainder(dividingBy: 12) / 12, length: 0.46, width: 0.10)
+            hand(turns: (hour * 60).truncatingRemainder(dividingBy: 60) / 60, length: 0.68, width: 0.06)
+
+            let hub = r * 0.08
+            let boss = Path(ellipseIn: CGRect(x: centre.x - hub, y: centre.y - hub, width: hub * 2, height: hub * 2))
+            context.fill(boss, with: .color(Self.gold))
+            context.stroke(boss, with: .color(Self.ink), lineWidth: max(1, r * 0.03))
+        }
+        .shadow(color: .black.opacity(0.5), radius: 8, y: 3)
     }
 }

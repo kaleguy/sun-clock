@@ -135,15 +135,25 @@ enum Astronomy {
 
         let H = acos(cosH)
 
-        // Sidereal time at Greenwich midnight.
-        let gmst0 = (280.46061837 + 360.98564736629 * (jd - 2_451_545.0))
+        // Sidereal time at Greenwich at this moment, so the angle below is
+        // how far the moon still has to turn before it stands due south.
+        let gmst = (280.46061837 + 360.98564736629 * (jd - 2_451_545.0))
+            .truncatingRemainder(dividingBy: 360)
+        let toGo = (ra * toDeg - gmst - longitude + 720)
             .truncatingRemainder(dividingBy: 360)
 
-        let transit = ((ra * toDeg - gmst0 - longitude + 720)
-            .truncatingRemainder(dividingBy: 360)) / 360 * 24
+        // The moon comes round every 24.84 hours, not 24. Count from the
+        // clock time now to the nearest transit, before or after.
+        let lunarDay = 24.84
+        var until = toGo / 360 * lunarDay
+        if until > lunarDay / 2 { until -= lunarDay }
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let clock = Double(parts.hour ?? 0) + Double(parts.minute ?? 0) / 60
+        let transit = clock + until
+        let half = H * toDeg / 360 * lunarDay
 
-        let rise = wrap24(transit - (H * toDeg / 15))
-        let set = wrap24(transit + (H * toDeg / 15))
+        let rise = wrap24(transit - half)
+        let set = wrap24(transit + half)
 
         // Azimuth at rise/set.
         let cosAz = min(max(sin(dec) / cos(latRad), -1), 1)
