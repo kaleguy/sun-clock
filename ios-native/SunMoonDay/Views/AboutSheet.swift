@@ -5,6 +5,7 @@ struct AboutSheet: View {
     @Binding var cityIndex: Int
     @Binding var backgroundMode: BackgroundMode
     @Binding var showWeather: Bool
+    @Binding var noonAtTop: Bool
 
     let sunTimes: Astronomy.SunTimes
     let moonTimes: Astronomy.MoonTimes
@@ -26,12 +27,15 @@ struct AboutSheet: View {
             riseAndSetTimes
                 .padding(.bottom, 24)
 
-            Text("A real-time astronomical clock showing the time of day, Earth's position in its yearly orbit around the Sun, and the current moon phase.")
+            Text("A real-time astronomical clock showing the time of day, Earth's position in its yearly orbit around the Sun, and the current moon phase. There are two screens: swipe left and right to move between them.")
                 .font(.system(size: 16, weight: .light))
                 .foregroundStyle(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-                .padding(.bottom, 16)
+                .padding(.bottom, 24)
+
+            guide
+                .padding(.bottom, 24)
 
             Text("Part of a family of apps for staying in touch with present experience.")
                 .font(.system(size: 16, weight: .light))
@@ -102,8 +106,58 @@ struct AboutSheet: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: - How it works
+
+    private var guide: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionLabel(text: "The day and the year")
+                .padding(.bottom, 8)
+            guideText("The dial is a 24-hour clock, and its hand goes round once a day. The gold part is today's daylight, from sunrise to sunset; the dark part, with the stars, is the night. Daylight sits at the bottom, or at the top if you choose that under Day dial below.")
+            guideText("The moon travels the ring once a month and shows its phase as it goes. The four small moons on the ring mark new at the top, first quarter on the right, full at the bottom and last quarter on the left.")
+            guideText("Underneath, the Earth goes round the Sun once a year, through the four seasons.")
+            guideText("Tap the dial for the day's sun and moon times. Tap the Sun for the seasons.")
+
+            SheetDivider()
+
+            SectionLabel(text: "The tree")
+                .padding(.bottom, 8)
+            guideText("The tree grows from sunrise until midday, stands full until sunset, then draws in through the evening and folds away overnight. The light on it follows the sun.")
+            guideText("Behind it is a 24-hour face with midday at the top: blue sky for the hours of daylight, black for the night. The sun rides the ring and marks the hour. After sunset a small ember takes its place.")
+            guideText("Tap the sun or the ember for a clock. Tap the moon for moonrise and moonset. The small arrow at the lower right of the ring plays the whole day through.")
+            guideText("The first strip below the tree is the year: the band of sky is each day's daylight, with a sun on today. The second is today from midnight to midnight, with the sun and the moon rising and setting over the horizon.")
+        }
+    }
+
+    private func guideText(_ string: String) -> some View {
+        Text(string)
+            .font(.system(size: 15, weight: .light))
+            .foregroundStyle(.white.opacity(0.6))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 10)
+    }
+
     private var settings: some View {
         VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                Text("Day dial:")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.4))
+                Button {
+                    noonAtTop.toggle()
+                } label: {
+                    Text(noonAtTop ? "Daylight at top" : "Daylight at bottom")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .stroke(.white.opacity(0.2), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+
             HStack(spacing: 12) {
                 Text("Background:")
                     .font(.system(size: 14))

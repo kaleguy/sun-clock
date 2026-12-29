@@ -10,6 +10,9 @@ struct EarthDialView: View {
     let moonPhase: Double
     let sky: Sky
     let weatherSymbol: String?
+    /// Turns the dial half a day round, so noon and the daylight are at the
+    /// top and midnight at the bottom.
+    var noonAtTop = false
     /// Stop redrawing the hands when the app is in the background.
     let isPaused: Bool
 
@@ -17,6 +20,11 @@ struct EarthDialView: View {
     var onTapWeather: () -> Void
 
     private let viewSize = Dial.earthViewSize
+
+    /// The hour's place on the dial, in degrees, either way up.
+    private func dialAngle(_ hour: Double) -> Double {
+        hourToAngle(noonAtTop ? hour + 12 : hour)
+    }
     private var center: CGPoint { CGPoint(x: viewSize / 2, y: viewSize / 2) }
 
     var body: some View {
@@ -46,7 +54,7 @@ struct EarthDialView: View {
                     let position = polarToCartesian(
                         center,
                         radius: Dial.dayCircleRadius * 0.5,
-                        angle: hourToAngle(12)
+                        angle: dialAngle(12)
                     )
                     Image(systemName: weatherSymbol)
                         .font(.system(size: 20 * scale, weight: .light))
@@ -68,29 +76,40 @@ struct EarthDialView: View {
     private func drawMoonOrbit(in context: inout GraphicsContext) {
         let r = Dial.moonOrbitRadius
 
+        // The moon's path: a faint, plain ring.
         context.stroke(
             Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
-            with: .color(sky.mutedGrey(nightAlpha: 0.3, dayAlpha: 0.4)),
-            style: StrokeStyle(lineWidth: 1, dash: [1.5, 8])
+            with: .color(sky.mutedGrey(nightAlpha: 0.16, dayAlpha: 0.22)),
+            lineWidth: 0.6
         )
 
-        let labelColor = sky.mutedGrey(nightAlpha: 0.3, dayAlpha: 0.4)
-        func label(_ string: String, x: CGFloat, y: CGFloat, alignment: HorizontalAlignment) {
-            context.drawBaselineText(
-                string,
-                at: CGPoint(x: x, y: y),
-                size: 11,
-                color: labelColor,
-                alignment: alignment
-            )
-        }
+        // Four small, dim moons on the ring stand for new, first quarter,
+        // full and last quarter, in place of words. One steps aside while
+        // the real moon is passing over it.
+        let moonAngle = -90 + moonPhase * 360
+        let unlit = Color(red: 0x1A / 255, green: 0x1A / 255, blue: 0x2E / 255)
+        for quarter in 0..<4 {
+            let phase = Double(quarter) / 4
+            let angle = -90 + phase * 360
+            var away = abs((moonAngle - angle).truncatingRemainder(dividingBy: 360))
+            if away > 180 { away = 360 - away }
+            let shown = min(max((away - 9) / 8, 0), 1)
+            guard shown > 0 else { continue }
 
-        label("New", x: center.x, y: center.y - r - 10, alignment: .center)
-        label("Full", x: center.x, y: center.y + r + 18, alignment: .center)
-        label("First", x: center.x + r - 6, y: center.y + 4, alignment: .leading)
-        label("Quarter", x: center.x + r - 6, y: center.y + 16, alignment: .leading)
-        label("Last", x: center.x - r + 6, y: center.y + 4, alignment: .trailing)
-        label("Quarter", x: center.x - r + 6, y: center.y + 16, alignment: .trailing)
+            let at = polarToCartesian(center, radius: r, angle: angle)
+            let size: CGFloat = 4.5
+            let disc = Path(ellipseIn: CGRect(x: at.x - size, y: at.y - size, width: size * 2, height: size * 2))
+            var mark = context
+            mark.opacity = shown
+            mark.fill(disc, with: .color(unlit))
+            let lit = sky.mutedGrey(nightAlpha: 0.38, dayAlpha: 0.5)
+            switch MoonRenderer.litShape(center: at, radius: size, phase: phase) {
+            case .none: break
+            case .full: mark.fill(disc, with: .color(lit))
+            case .partial(let path): mark.fill(path, with: .color(lit))
+            }
+            mark.stroke(disc, with: .color(sky.mutedGrey(nightAlpha: 0.3, dayAlpha: 0.4)), lineWidth: 0.5)
+        }
 
         drawMoon(in: &context)
     }
@@ -134,8 +153,8 @@ struct EarthDialView: View {
         let disc = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
         let discPath = Path(ellipseIn: disc)
 
-        let sunriseAngle = hourToAngle(sunrise)
-        let sunsetAngle = hourToAngle(sunset)
+        let sunriseAngle = dialAngle(sunrise)
+        let sunsetAngle = dialAngle(sunset)
 
         context.fill(discPath, with: .color(Color(red: 0x0A / 255, green: 0x0E / 255, blue: 0x1A / 255)))
 
@@ -158,6 +177,27 @@ struct EarthDialView: View {
             )
         }
 
+        // Stars in the night. They keep their places; the night wedge is a
+        // window onto them that widens and narrows with the season.
+        context.drawLayer { layer in
+            layer.clip(to: discPath)
+            layer.clip(to: wedgePath(center: center, radius: r, startAngle: sunsetAngle, endAngle: sunriseAngle))
+            for star in Self.dialStars {
+                let at = CGPoint(x: center.x + star.x * r, y: center.y + star.y * r)
+                if star.glow {
+                    let halo = star.size * 3
+                    layer.fill(
+                        Path(ellipseIn: CGRect(x: at.x - halo, y: at.y - halo, width: halo * 2, height: halo * 2)),
+                        with: .color(Color(red: 180 / 255, green: 200 / 255, blue: 1, opacity: star.opacity * 0.15))
+                    )
+                }
+                layer.fill(
+                    Path(ellipseIn: CGRect(x: at.x - star.size, y: at.y - star.size, width: star.size * 2, height: star.size * 2)),
+                    with: .color(Color(red: 220 / 255, green: 225 / 255, blue: 1, opacity: star.opacity))
+                )
+            }
+        }
+
         context.stroke(discPath, with: .color(Self.earthBlue), lineWidth: 1.5)
 
         drawHands(in: &context, date: date)
@@ -172,7 +212,7 @@ struct EarthDialView: View {
         let fractionalSecond = second + Double(components.nanosecond ?? 0) / 1_000_000_000
 
         let decimalHours = hour + minute / 60 + fractionalSecond / 3600
-        let handAngle = hourToAngle(decimalHours)
+        let handAngle = dialAngle(decimalHours)
 
         // Sweeping second hand.
         let secondAngle = (fractionalSecond / 60) * 360 - 90
@@ -209,6 +249,31 @@ struct EarthDialView: View {
             with: .color(Color(red: 0x0D / 255, green: 0x15 / 255, blue: 0x28 / 255))
         )
     }
+
+    private struct DialStar {
+        var x: Double, y: Double, size: Double, opacity: Double
+        var glow: Bool
+    }
+
+    /// Scattered over the whole disc, in units of its radius, the same on
+    /// every launch.
+    private static let dialStars: [DialStar] = {
+        var rng = Mulberry32(seed: 7)
+        var stars: [DialStar] = []
+        while stars.count < 90 {
+            let x = rng.next() * 2 - 1, y = rng.next() * 2 - 1
+            let roll = rng.next(), size = rng.next(), opacity = rng.next()
+            guard x * x + y * y < 0.94 else { continue }
+            if roll < 0.07 {
+                stars.append(DialStar(x: x, y: y, size: 0.8 + size * 0.5, opacity: 0.75 + opacity * 0.25, glow: true))
+            } else if roll < 0.30 {
+                stars.append(DialStar(x: x, y: y, size: 0.5 + size * 0.3, opacity: 0.4 + opacity * 0.3, glow: false))
+            } else {
+                stars.append(DialStar(x: x, y: y, size: 0.25 + size * 0.3, opacity: 0.18 + opacity * 0.3, glow: false))
+            }
+        }
+        return stars
+    }()
 
     static let earthBlue = Color(red: 0x4A / 255, green: 0x9E / 255, blue: 1)
 }

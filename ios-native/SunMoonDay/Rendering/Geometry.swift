@@ -12,8 +12,9 @@ enum Dial {
     static let moonOrbitRadius: CGFloat = 112
     static let moonIconRadius: CGFloat = 14
 
-    /// Side length of the earth-and-moon view, cropped tight around the dial.
-    static let earthViewSize: CGFloat = (moonOrbitRadius + moonIconRadius + 24) * 2
+    /// Side length of the earth-and-moon view, cropped tight around the
+    /// moon's orbit so the dial can run from edge to edge of the screen.
+    static let earthViewSize: CGFloat = (moonOrbitRadius + moonIconRadius + 4) * 2
 
     /// Side length of the orbit view, cropped tight around the orbit circle.
     static let orbitViewSize: CGFloat = (orbitRadius + 115) * 2

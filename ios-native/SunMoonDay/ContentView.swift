@@ -5,6 +5,7 @@ struct ContentView: View {
     @AppStorage(SettingsKey.backgroundMode) private var backgroundModeRaw = BackgroundMode.darkBlue.rawValue
     @AppStorage(SettingsKey.showWeather) private var showWeather = false
     @AppStorage(SettingsKey.page) private var page = AppPage.clock
+    @AppStorage(SettingsKey.noonAtTop) private var noonAtTop = false
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -112,6 +113,7 @@ struct ContentView: View {
                         set: { backgroundModeRaw = $0.rawValue }
                     ),
                     showWeather: $showWeather,
+                    noonAtTop: $noonAtTop,
                     sunTimes: sunTimes,
                     moonTimes: moonTimes
                 )
@@ -140,15 +142,23 @@ struct ContentView: View {
     private var clockScreen: some View {
         ZStack {
             GeometryReader { geometry in
-                let isShort = geometry.size.height < 750
-                let dialWidth = geometry.size.width * (isShort ? 0.72 : 0.85)
+                let size = geometry.size
+                let isShort = size.height < 750
+                // The day dial runs from edge to edge. The orbit below takes
+                // what height is left, and is never wider than it used to be.
+                let dateSize: CGFloat = isShort ? 24 : 28
+                let dateBlock = dateSize * 1.2 + 26
+                // Room at the foot for the page dots and the info button.
+                let foot: CGFloat = 44
+                let dialWidth = min(size.width, size.height * 0.52)
+                let orbitWidth = min(size.width * 0.85, max(170, size.height - dateBlock - dialWidth - foot))
 
-                VStack(spacing: -16) {
+                VStack(spacing: 0) {
                     Text(TimeFormatting.longDate(now))
-                        .font(.system(size: isShort ? 34 : 42, weight: .ultraLight))
+                        .font(.system(size: dateSize, weight: .ultraLight))
                         .foregroundStyle(sky.dateColor)
                         .padding(.top, 8)
-                        .padding(.bottom, 24)
+                        .padding(.bottom, 18)
 
                     EarthDialView(
                         sunrise: sunTimes.sunrise,
@@ -156,6 +166,7 @@ struct ContentView: View {
                         moonPhase: moonPhase,
                         sky: sky,
                         weatherSymbol: showWeather ? weather.symbolName : nil,
+                        noonAtTop: noonAtTop,
                         isPaused: scenePhase != .active,
                         onTapDial: { presentedSheet = .day },
                         onTapWeather: { presentedSheet = .weather }
@@ -168,8 +179,9 @@ struct ContentView: View {
                         isSouthernHemisphere: city.isSouthernHemisphere,
                         onTapSun: { presentedSheet = .season }
                     )
-                    .frame(width: dialWidth, height: dialWidth)
+                    .frame(width: orbitWidth, height: orbitWidth)
                 }
+                .padding(.bottom, foot)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
 

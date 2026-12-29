@@ -37,4 +37,6 @@ enum SettingsKey {
     static let showWeather = "sunClock_showWeather"
     static let cityIndex = "sunClock_cityIndex"
     static let page = "sunClock_page"
+    /// The day dial's orientation: daylight at the top instead of the bottom.
+    static let noonAtTop = "sunClock_noonAtTop"
 }
