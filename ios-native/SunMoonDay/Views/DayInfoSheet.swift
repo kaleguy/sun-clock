@@ -12,6 +12,14 @@ struct DayInfoSheet: View {
 
     var body: some View {
         SheetChrome {
+            // The time now, in the reader's own 12- or 24-hour style.
+            Text(date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 40, weight: .ultraLight))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.9))
+                .padding(.bottom, 6)
+                .accessibilityLabel("Time \(date.formatted(date: .omitted, time: .shortened))")
+
             Text(TimeFormatting.weekdayDate(date))
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.9))

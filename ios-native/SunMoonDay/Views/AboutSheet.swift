@@ -113,9 +113,10 @@ struct AboutSheet: View {
             SectionLabel(text: "The day and the year")
                 .padding(.bottom, 8)
             guideText("The dial is a 24-hour clock, and its hand goes round once a day. The gold part is today's daylight, from sunrise to sunset; the dark part, with the stars, is the night. Daylight sits at the bottom, or at the top if you choose that under Day dial below.")
+            guideText("Ordinary clock time is on the rim of the dial: the larger dot is the hour and the smaller one the minute, with twelve at the top.")
             guideText("The moon travels the ring once a month and shows its phase as it goes. The four small moons on the ring mark new at the top, first quarter on the right, full at the bottom and last quarter on the left.")
             guideText("Underneath, the Earth goes round the Sun once a year, through the four seasons.")
-            guideText("Tap the dial for the day's sun and moon times. Tap the Sun for the seasons.")
+            guideText("Tap the dial for the time and the day's sun and moon times. Tap the Sun for the seasons.")
 
             SheetDivider()
 

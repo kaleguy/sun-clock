@@ -198,9 +198,32 @@ struct EarthDialView: View {
             }
         }
 
-        context.stroke(discPath, with: .color(Self.earthBlue), lineWidth: 1.5)
+        context.stroke(discPath, with: .color(Self.earthBlue), lineWidth: Self.ringWidth)
 
         drawHands(in: &context, date: date)
+        drawStandardTime(in: &context, date: date)
+    }
+
+    /// Ordinary clock time, read off the rim: a dot on the ring for the hour
+    /// and a smaller one for the minute, with twelve at the top whichever
+    /// way up the daylight is. The ring carries no hour marks.
+    private func drawStandardTime(in context: inout GraphicsContext, date: Date) {
+        let r = Dial.dayCircleRadius
+        let parts = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+        let minutes = Double(parts.minute ?? 0) + Double(parts.second ?? 0) / 60
+        let hours = Double((parts.hour ?? 0) % 12) + minutes / 60
+
+        // Each dot is ringed in the dial's dark, so the minute still shows
+        // when it crosses the hour.
+        let dark = Color(red: 0x0D / 255, green: 0x15 / 255, blue: 0x28 / 255)
+        func dot(turns: Double, size: CGFloat) {
+            let at = polarToCartesian(center, radius: r, angle: turns * 360 - 90)
+            let disc = Path(ellipseIn: CGRect(x: at.x - size, y: at.y - size, width: size * 2, height: size * 2))
+            context.fill(disc, with: .color(.white))
+            context.stroke(disc, with: .color(dark), lineWidth: 0.8)
+        }
+        dot(turns: hours / 12, size: 3.6)
+        dot(turns: minutes / 60, size: 2.2)
     }
 
     private func drawHands(in context: inout GraphicsContext, date: Date) {
@@ -274,6 +297,9 @@ struct EarthDialView: View {
         }
         return stars
     }()
+
+    /// The blue rim of the day circle.
+    private static let ringWidth: CGFloat = 3.0
 
     static let earthBlue = Color(red: 0x4A / 255, green: 0x9E / 255, blue: 1)
 }
