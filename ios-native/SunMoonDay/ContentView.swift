@@ -90,6 +90,9 @@ struct ContentView: View {
                     onTapMoon: { presentedSheet = .day }
                 )
                     .tag(AppPage.tree)
+
+                GlobeScreen(date: now, city: city)
+                    .tag(AppPage.globe)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             // The tree screen's sky runs to the edges of the display.

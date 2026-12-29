@@ -27,7 +27,7 @@ struct AboutSheet: View {
             riseAndSetTimes
                 .padding(.bottom, 24)
 
-            Text("A real-time astronomical clock showing the time of day, Earth's position in its yearly orbit around the Sun, and the current moon phase. There are two screens: swipe left and right to move between them.")
+            Text("A real-time astronomical clock showing the time of day, Earth's position in its yearly orbit around the Sun, and the current moon phase. There are three screens: swipe left and right to move between them.")
                 .font(.system(size: 16, weight: .light))
                 .foregroundStyle(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
@@ -126,6 +126,15 @@ struct AboutSheet: View {
             guideText("Behind it is a 24-hour face with midday at the top: blue sky for the hours of daylight, black for the night. The sun rides the ring and marks the hour. After sunset a small ember takes its place.")
             guideText("Tap the sun or the ember for a clock. Tap the moon for moonrise and moonset. The small arrow at the lower right of the ring plays the whole day through.")
             guideText("The first strip below the tree is the year: the band of sky is each day's daylight, with a sun on today. The second is today from midnight to midnight, with the sun and the moon rising and setting over the horizon.")
+
+            SheetDivider()
+
+            SectionLabel(text: "The globe")
+                .padding(.bottom, 8)
+            guideText("The Earth as it is lit right now: daylight on the side facing the sun, city lights on the night side, and dusk along the line between them. The gold dot is your city.")
+            guideText("Drag the globe to turn it and pinch to zoom. Tap the city's name, or the small target at the globe's lower right, to turn it back to your city. To change screens, swipe above or below the globe.")
+            guideText("The moon button at the lower left brings out the moon and stands back to make room for it. It is over the right part of the Earth and lit by the same sun, so it shows its true phase; turn the globe to find it when it is round the far side. It is drawn its true size but far closer than the real one, which would be thirty Earths away.")
+            guideText("Imagery: NASA Blue Marble, Black Marble and Lunar Reconnaissance Orbiter.")
         }
     }
 

@@ -168,6 +168,32 @@ enum Astronomy {
         )
     }
 
+    /// The place on Earth with the moon straight overhead, in degrees, and
+    /// the sidereal time at Greenwich that it was worked out with.
+    static func moonSubpoint(_ date: Date) -> (latitude: Double, longitude: Double, siderealDegrees: Double) {
+        let toRad = Double.pi / 180
+        let jd = date.timeIntervalSince1970 / 86_400 + 2_440_587.5
+        let T = (jd - 2_451_545.0) / 36_525
+
+        // The same low-precision elements as moonTimes.
+        let L0 = (218.316 + 481_267.8813 * T).truncatingRemainder(dividingBy: 360)
+        let M = (134.963 + 477_198.8676 * T).truncatingRemainder(dividingBy: 360)
+        let F = (93.272 + 483_202.0175 * T).truncatingRemainder(dividingBy: 360)
+        let lambda = (L0 + 6.289 * sin(M * toRad)) * toRad
+        let beta = 5.128 * sin(F * toRad) * toRad
+        let epsilon = (23.439 - 0.00000036 * (jd - 2_451_545.0)) * toRad
+
+        let dec = asin(sin(beta) * cos(epsilon) + cos(beta) * sin(epsilon) * sin(lambda))
+        let ra = atan2(sin(lambda) * cos(epsilon) - tan(beta) * sin(epsilon), cos(lambda))
+
+        var gmst = (280.46061837 + 360.98564736629 * (jd - 2_451_545.0)).truncatingRemainder(dividingBy: 360)
+        if gmst < 0 { gmst += 360 }
+        var longitude = (ra / toRad - gmst).truncatingRemainder(dividingBy: 360)
+        if longitude > 180 { longitude -= 360 }
+        if longitude < -180 { longitude += 360 }
+        return (dec / toRad, longitude, gmst)
+    }
+
     /// Current moon phase as a fraction 0–1. 0 = new moon, 0.5 = full moon.
     static func moonPhase(_ date: Date) -> Double {
         // Reference new moon: January 6, 2000 18:14 UTC.

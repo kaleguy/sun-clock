@@ -26,6 +26,7 @@ enum BackgroundMode: String, CaseIterable, Identifiable {
 enum AppPage: String, CaseIterable, Identifiable {
     case clock
     case tree
+    case globe
 
     var id: String { rawValue }
 }
@@ -39,4 +40,6 @@ enum SettingsKey {
     static let page = "sunClock_page"
     /// The day dial's orientation: daylight at the top instead of the bottom.
     static let noonAtTop = "sunClock_noonAtTop"
+    /// Whether the moon is out on the globe screen.
+    static let globeMoon = "sunClock_globeMoon"
 }
