@@ -7,6 +7,8 @@ import SwiftUI
 struct GlobeScreen: View {
     var date: Date
     var city: City
+    /// False while another screen is showing, so the spin can rest.
+    var isActive = true
 
     /// How the globe is turned and how close the camera stands.
     @State private var pose = GlobePose()
@@ -17,6 +19,133 @@ struct GlobeScreen: View {
     /// With the moon out, the view stands further back so there is room for
     /// it to go round the Earth.
     @AppStorage(SettingsKey.globeMoon) private var showMoon = false
+    @AppStorage(SettingsKey.globeClouds) private var showClouds = true
+    @AppStorage(SettingsKey.globeEquator) private var showEquator = false
+    /// Turning by itself, pole upright. Dragging is off while it does.
+    @AppStorage(SettingsKey.globeSpin) private var spinning = false
+    /// When the spin began and how the globe stood then.
+    @State private var spinFrom: SpinStart?
+    @State private var showPanel = false
+
+    private struct SpinStart {
+        var date: Date
+        var yaw: Double
+        var pitch: Double
+    }
+
+    /// The moon's month, played through. Nil when it isn't running.
+    @State private var orbit: OrbitRun?
+
+    private struct OrbitRun: Equatable {
+        /// When it began, by the wall clock.
+        var began: Date
+        /// The real moment in the middle of the month shown.
+        var today: Date
+        /// How the globe stood when it began.
+        var yaw: Double
+        var pitch: Double
+    }
+
+    /// Fifteen days either side of today: once round for the moon.
+    private static let orbitDays = 30.0
+    /// Slow enough that the Earth's turning can be followed.
+    private static let orbitSecondsPerDay = 4.0
+    private static var orbitDuration: Double { orbitDays * orbitSecondsPerDay }
+    /// The view stands still against the sun, which shines from the front
+    /// right, and looks down a little so the moon's path opens into an oval.
+    private static let orbitSunAzimuth = 50.0 * Double.pi / 180
+    private static let orbitPitch = 0.42
+
+    /// How far through the month, 0 to 1.
+    private func orbitProgress(at moment: Date) -> Double {
+        guard let orbit else { return 0 }
+        return min(max(moment.timeIntervalSince(orbit.began) / Self.orbitDuration, 0), 1)
+    }
+
+    /// The moment the scene shows: now, or the day the month has reached.
+    private func shownDate(at moment: Date) -> Date {
+        guard let orbit else { return date }
+        return orbit.today.addingTimeInterval((orbitProgress(at: moment) - 0.5) * Self.orbitDays * 86_400)
+    }
+
+    /// The turn that keeps the sun where it is in the view on a given day.
+    private static func orbitYaw(_ day: Date) -> Double {
+        orbitSunAzimuth - sunPoint(day).longitude * .pi / 180
+    }
+
+    private func startOrbit(progress: Double = 0) {
+        let now = Date()
+        let here = pose(at: now)
+        orbit = OrbitRun(
+            began: now.addingTimeInterval(-progress * Self.orbitDuration),
+            today: date, yaw: here.yaw, pitch: here.pitch
+        )
+    }
+
+    private func stopOrbit() {
+        guard orbit != nil else { return }
+        let last = pose(at: Date())
+        orbit = nil
+        // Glide back by the short way round.
+        pose.yaw = last.yaw + (pose.yaw - last.yaw).remainder(dividingBy: 2 * .pi)
+        pose.zoom = 1
+        pose.animated = true
+    }
+
+    /// One turn a minute, west to east as the Earth goes.
+    private static let spinRate = 2 * Double.pi / 60
+
+    /// How the globe stands at a moment: where the spin has carried it, or
+    /// where it was last left.
+    private func pose(at moment: Date) -> GlobePose {
+        if let orbit {
+            // It eases over from where the globe stood.
+            let t = min(max(moment.timeIntervalSince(orbit.began), 0) / 1.4, 1)
+            let ease = t * t * (3 - 2 * t)
+            let gap = (Self.orbitYaw(shownDate(at: orbit.began)) - orbit.yaw).remainder(dividingBy: 2 * .pi)
+            return GlobePose(
+                yaw: Self.orbitYaw(shownDate(at: moment)) - (1 - ease) * gap,
+                pitch: orbit.pitch + (Self.orbitPitch - orbit.pitch) * ease,
+                zoom: 1,
+                animated: false
+            )
+        }
+        guard spinning, let from = spinFrom else { return pose }
+        let elapsed = max(0, moment.timeIntervalSince(from.date))
+        // The pole comes upright over the first second or so.
+        let t = min(elapsed / 1.2, 1)
+        let settle = 1 - t * t * (3 - 2 * t)
+        return GlobePose(
+            yaw: from.yaw + Self.spinRate * elapsed,
+            pitch: from.pitch * settle,
+            zoom: pose.zoom,
+            animated: false
+        )
+    }
+
+    private func setSpinning(_ on: Bool) {
+        if on {
+            spinFrom = SpinStart(date: Date(), yaw: pose.yaw, pitch: pose.pitch)
+            spinning = true
+        } else {
+            // Leave it standing where the spin had brought it.
+            pose = pose(at: Date())
+            spinning = false
+            spinFrom = nil
+        }
+    }
+
+    /// Brings the city to the middle, in either mode.
+    private func faceCity() {
+        guard orbit == nil else { return }
+        let facing = GlobePose.facing(city, animated: true)
+        if spinning {
+            spinFrom = SpinStart(date: Date(), yaw: facing.yaw, pitch: 0)
+            pose.zoom = 1
+        } else {
+            pose = facing
+        }
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -30,31 +159,52 @@ struct GlobeScreen: View {
 
                 // The scene fills the screen, so the moon can pass above and
                 // below the Earth; touches are taken by a disc over the globe.
-                GlobeView(
-                    pose: pose, sun: Self.sunDirection(date), city: city,
-                    moon: showMoon ? Self.moonPlace(date) : nil
-                )
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !((spinning || orbit != nil) && isActive))) { timeline in
+                    let when = shownDate(at: timeline.date)
+                    GlobeView(
+                        pose: pose(at: timeline.date), sun: Self.sunDirection(when), city: city,
+                        moon: showMoon || orbit != nil ? Self.moonPlace(when) : nil,
+                        clouds: showClouds, equator: showEquator
+                    )
+                }
                 .frame(width: size.width, height: size.height)
                 .offset(y: centre.y - size.height / 2)
                 .allowsHitTesting(false)
 
                 // Touches on the globe turn it; the page is swiped from
-                // above or below it.
-                Color.clear
-                    .frame(width: side * 0.94, height: side * 0.94)
-                    .contentShape(Circle())
-                    .gesture(turn(side: side))
-                    .simultaneousGesture(pinch)
-                    .position(centre)
-                    .accessibilityElement()
-                    .accessibilityLabel("The Earth, lit as it is now")
-                    .accessibilityHint("Drag to turn, pinch to zoom")
+                // above or below it. While it spins by itself the globe is
+                // not for turning, and the page can be swiped anywhere.
+                if !spinning && orbit == nil {
+                    Color.clear
+                        .frame(width: side * 0.94, height: side * 0.94)
+                        .contentShape(Circle())
+                        .gesture(turn(side: side))
+                        .simultaneousGesture(pinch)
+                        .position(centre)
+                        .accessibilityElement()
+                        .accessibilityLabel("The Earth, lit as it is now")
+                        .accessibilityHint("Drag to turn, pinch to zoom")
+                }
+
+                // The month being played, as a line with today in the middle.
+                if orbit != nil {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isActive)) { timeline in
+                        track(at: timeline.date, width: side * 0.74)
+                    }
+                    .position(x: centre.x, y: 176)
+                    .transition(.opacity)
+                }
+
+                // The options sit at the top, clear of the globe.
+                if showPanel {
+                    panel
+                        .position(x: centre.x, y: 92)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
 
                 // The city's name; tapping it brings the city back to the
                 // centre of the globe.
-                Button {
-                    pose = GlobePose.facing(city, animated: true)
-                } label: {
+                Button(action: faceCity) {
                     Text(city.name)
                         .font(.system(size: 15, weight: .light))
                         .foregroundStyle(.white.opacity(0.45))
@@ -67,9 +217,7 @@ struct GlobeScreen: View {
                 .position(x: centre.x, y: centre.y + side / 2 + 34)
 
                 // Brings the globe back round to the chosen city.
-                Button {
-                    pose = GlobePose.facing(city, animated: true)
-                } label: {
+                Button(action: faceCity) {
                     Image(systemName: "scope")
                         .font(.system(size: 14, weight: .light))
                         .foregroundStyle(.white.opacity(0.4))
@@ -80,20 +228,18 @@ struct GlobeScreen: View {
                 .accessibilityLabel("Turn to \(city.name)")
                 .position(x: centre.x + side * 0.43, y: centre.y + side * 0.43)
 
-                // Brings the moon out, and stands back to make room for it.
+                // Opens the options.
                 Button {
-                    showMoon.toggle()
-                    pose.zoom = 1
-                    pose.animated = true
+                    withAnimation(.easeOut(duration: 0.25)) { showPanel.toggle() }
                 } label: {
-                    Image(systemName: showMoon ? "moon.fill" : "moon")
+                    Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 14, weight: .light))
-                        .foregroundStyle(.white.opacity(showMoon ? 0.6 : 0.4))
+                        .foregroundStyle(.white.opacity(showPanel ? 0.7 : 0.4))
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(showMoon ? "Hide the moon" : "Show the moon")
+                .accessibilityLabel(showPanel ? "Hide globe options" : "Globe options")
                 .position(x: centre.x - side * 0.43, y: centre.y + side * 0.43)
             }
         }
@@ -104,10 +250,128 @@ struct GlobeScreen: View {
             pose = GlobePose.facing(city, animated: false)
             // For reviewing the far side: -globeTurn <degrees>.
             pose.yaw += UserDefaults.standard.double(forKey: "globeTurn") * .pi / 180
+            showPanel = UserDefaults.standard.bool(forKey: "globePanel")
+            if spinning { spinFrom = SpinStart(date: Date(), yaw: pose.yaw, pitch: pose.pitch) }
+            // For reviewing the month: -globeOrbit <0 to 1>.
+            if let at = UserDefaults.standard.string(forKey: "globeOrbit").flatMap(Double.init) { startOrbit(progress: at) }
         }
-        .onChange(of: city.name) {
-            pose = GlobePose.facing(city, animated: true)
+        .onChange(of: city.name) { faceCity() }
+        .onChange(of: isActive) { if !isActive { stopOrbit() } }
+        .task(id: orbit?.began) {
+            // When the month has run, rest a moment and come back to now.
+            guard let orbit else { return }
+            let left = Self.orbitDuration - Date().timeIntervalSince(orbit.began) + 1.5
+            try? await Task.sleep(for: .seconds(max(left, 0)))
+            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.3)) { stopOrbit() } }
         }
+    }
+
+    // MARK: - The month
+
+    private func track(at moment: Date, width: Double) -> some View {
+        let progress = orbitProgress(at: moment)
+        let when = shownDate(at: moment)
+        let half = Self.orbitDays / 2 * 86_400
+        let today = orbit?.today ?? date
+        let style = Date.FormatStyle().month(.abbreviated).day()
+        let faint = Color.white.opacity(0.42)
+
+        return ZStack(alignment: .topLeading) {
+            // The day it has reached, over the marker.
+            Text(when.formatted(style))
+                .font(.system(size: 13, weight: .regular).monospacedDigit())
+                .foregroundStyle(.white.opacity(0.85))
+                .frame(width: 90)
+                .offset(x: width * progress - 45, y: 0)
+
+            Capsule().fill(.white.opacity(0.2))
+                .frame(width: width, height: 1)
+                .offset(y: 34)
+            Capsule().fill(.white.opacity(0.55))
+                .frame(width: max(width * progress, 0.5), height: 1)
+                .offset(y: 34)
+            // Today, in the middle.
+            Rectangle().fill(.white.opacity(0.5))
+                .frame(width: 1, height: 9)
+                .offset(x: width / 2, y: 30)
+
+            // The marker is the moon, in the phase of that day.
+            MoonBadge(phase: Astronomy.moonPhase(when))
+                .frame(width: 18, height: 18)
+                .offset(x: width * progress - 9, y: 25)
+
+            HStack {
+                Text(today.addingTimeInterval(-half).formatted(style))
+                Spacer()
+                Text(today.addingTimeInterval(half).formatted(style))
+            }
+            .font(.system(size: 11, weight: .light))
+            .foregroundStyle(faint)
+            .frame(width: width)
+            .offset(y: 48)
+            Text("Today")
+                .font(.system(size: 11, weight: .light))
+                .foregroundStyle(faint)
+                .frame(width: width)
+                .offset(y: 48)
+        }
+        .frame(width: width, height: 64, alignment: .topLeading)
+        .accessibilityElement()
+        .accessibilityLabel("The moon's month")
+        .accessibilityValue(when.formatted(style))
+    }
+
+    // MARK: - Options
+
+    /// Five switches in a row: clouds, the moon, the equator, the spin, and
+    /// the moon's month played through.
+    private var panel: some View {
+        HStack(spacing: 2) {
+            chip("Clouds", symbol: showClouds ? "cloud.fill" : "cloud", on: showClouds) {
+                showClouds.toggle()
+            }
+            chip("Moon", symbol: showMoon ? "moon.fill" : "moon", on: showMoon) {
+                showMoon.toggle()
+                pose.zoom = 1
+                if !spinning { pose.animated = true }
+            }
+            chip("Equator", symbol: "circle.and.line.horizontal", on: showEquator) {
+                showEquator.toggle()
+            }
+            chip("Spin", symbol: "arrow.triangle.2.circlepath", on: spinning) {
+                setSpinning(!spinning)
+            }
+            chip("Orbit", symbol: orbit != nil ? "stop.circle" : "play.circle", on: orbit != nil) {
+                withAnimation(.easeOut(duration: 0.3)) {
+                    if orbit != nil { stopOrbit() } else { startOrbit() }
+                }
+            }
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 20).fill(Color(red: 0.07, green: 0.09, blue: 0.16).opacity(0.9)))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(.white.opacity(0.16), lineWidth: 1))
+    }
+
+    private func chip(_ title: String, symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .regular))
+                    .frame(height: 18)
+                Text(title)
+                    .font(.system(size: 11, weight: on ? .medium : .light))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(.white.opacity(on ? 0.92 : 0.5))
+            .frame(width: 60, height: 50)
+            .background(RoundedRectangle(cornerRadius: 14).fill(.white.opacity(on ? 0.16 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(on ? "On" : "Off")
+        .accessibilityAddTraits(.isButton)
     }
 
     private func turn(side: Double) -> some Gesture {
@@ -157,6 +421,12 @@ struct GlobeScreen: View {
     /// The direction of the sun from the Earth's centre, in the globe's own
     /// frame: the point on the ground with the sun straight overhead.
     static func sunDirection(_ date: Date) -> SCNVector3 {
+        let spot = sunPoint(date)
+        return GlobePose.point(latitude: spot.latitude, longitude: spot.longitude)
+    }
+
+    /// The place on Earth with the sun overhead, in degrees.
+    static func sunPoint(_ date: Date) -> (latitude: Double, longitude: Double) {
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!
         let day = Double(utc.ordinality(of: .day, in: .year, for: date) ?? 1)
@@ -167,7 +437,7 @@ struct GlobeScreen: View {
         let b = 2 * Double.pi * (day - 81) / 364
         let equationOfTime = 9.87 * sin(2 * b) - 7.53 * cos(b) - 1.5 * sin(b)
         let longitude = -15 * (hours + equationOfTime / 60 - 12)
-        return GlobePose.point(latitude: latitude, longitude: longitude)
+        return (latitude, longitude)
     }
 
     /// Where the moon stands over the Earth, and which way its own north
@@ -239,6 +509,8 @@ private struct GlobeView: UIViewRepresentable {
     var city: City
     /// Nil hides the moon and brings the view in close.
     var moon: MoonPlace?
+    var clouds = true
+    var equator = false
 
     final class Coordinator {
         /// Tips the pole towards or away from the viewer, about the screen's
@@ -249,8 +521,11 @@ private struct GlobeView: UIViewRepresentable {
         let camera = SCNNode()
         let marker = SCNNode()
         let moon = SCNNode()
+        let clouds = SCNNode()
+        let equator = SCNNode()
         var moonMaterial: SCNMaterial?
         var moonShown: Bool?
+        var lastDistance: Double?
         var materials: [SCNMaterial] = []
         var lastPose: GlobePose?
         var lastCity: String?
@@ -290,6 +565,37 @@ private struct GlobeView: UIViewRepresentable {
         earth.eulerAngles.y = Self.mapTurn
         parts.spin.addChildNode(earth)
 
+        // Clouds, a little above the ground. The map is NASA's Blue Marble
+        // cloud cover, as a mask: white where there is cloud.
+        let layer = SCNSphere(radius: 1.008)
+        layer.segmentCount = 96
+        let vapour = SCNMaterial()
+        vapour.lightingModel = .constant
+        vapour.diffuse.contents = UIImage(named: "EarthClouds")
+        vapour.diffuse.mipFilter = .linear
+        vapour.blendMode = .alpha
+        vapour.writesToDepthBuffer = false
+        vapour.shaderModifiers = [.fragment: Self.cloudShader]
+        layer.materials = [vapour]
+        parts.clouds.geometry = layer
+        parts.clouds.eulerAngles.y = Self.mapTurn
+        parts.clouds.renderingOrder = 1
+        parts.spin.addChildNode(parts.clouds)
+
+        // The equator, a fine pale line just above the clouds.
+        let hoop = SCNTorus(ringRadius: 1.011, pipeRadius: 0.0028)
+        hoop.ringSegmentCount = 180
+        hoop.pipeSegmentCount = 8
+        let thread = SCNMaterial()
+        thread.lightingModel = .constant
+        thread.diffuse.contents = UIColor(red: 1, green: 0.90, blue: 0.66, alpha: 1)
+        hoop.materials = [thread]
+        parts.equator.geometry = hoop
+        parts.equator.opacity = 0.75
+        parts.equator.renderingOrder = 2
+        parts.equator.isHidden = true
+        parts.spin.addChildNode(parts.equator)
+
         // A thin shell of air, seen as a blue glow round the lit limb.
         let shell = SCNSphere(radius: Self.airRadius)
         shell.segmentCount = 96
@@ -302,7 +608,7 @@ private struct GlobeView: UIViewRepresentable {
         air.shaderModifiers = [.fragment: Self.airShader]
         shell.materials = [air]
         let sky = SCNNode(geometry: shell)
-        sky.renderingOrder = 1
+        sky.renderingOrder = 3
         parts.spin.addChildNode(sky)
 
         // The chosen city.
@@ -333,7 +639,7 @@ private struct GlobeView: UIViewRepresentable {
         // about the screen's horizontal: north stays at the top.
         parts.tilt.addChildNode(parts.spin)
         scene.rootNode.addChildNode(parts.tilt)
-        parts.materials = [surface, air]
+        parts.materials = [surface, air, vapour]
 
         let camera = SCNCamera()
         camera.projectionDirection = .horizontal
@@ -357,8 +663,11 @@ private struct GlobeView: UIViewRepresentable {
 
         if parts.lastCity != city.name {
             parts.lastCity = city.name
-            parts.marker.position = GlobePose.point(latitude: city.latitude, longitude: city.longitude, radius: 1.004)
+            parts.marker.position = GlobePose.point(latitude: city.latitude, longitude: city.longitude, radius: 1.012)
         }
+
+        parts.clouds.isHidden = !clouds
+        parts.equator.isHidden = !equator
 
         if let moon {
             // The near side faces the Earth, with the moon's north up.
@@ -383,20 +692,32 @@ private struct GlobeView: UIViewRepresentable {
         parts.moonShown = moonShown
         if moonShown { parts.moon.isHidden = false }
 
+        // The turning follows the pose frame by frame, or glides to it.
         SCNTransaction.begin()
-        SCNTransaction.animationDuration = (pose.animated || moonChanged) && !first ? 0.9 : 0
+        SCNTransaction.animationDuration = pose.animated && !first ? 0.9 : 0
         SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeOut)
-        let hide = !moonShown
-        SCNTransaction.completionBlock = { [weak node = parts.moon] in
-            if hide { node?.isHidden = true }
-        }
         parts.spin.eulerAngles = SCNVector3(0, Float(pose.yaw), 0)
         parts.tilt.eulerAngles = SCNVector3(Float(pose.pitch), 0, 0)
-        // At zoom 1 the globe spans about 86% of the view's width; with the
-        // moon out, the whole of its path does.
-        let reach = moonShown ? Self.moonView : Self.earthView
-        parts.camera.position = SCNVector3(0, 0, Float(reach / pose.zoom))
         SCNTransaction.commit()
+
+        // The camera moves only when its distance changes, so a glide in
+        // or out is left to finish while the globe turns. At zoom 1 the
+        // globe spans about 86% of the view's width; with the moon out,
+        // the whole of its path does.
+        let distance = (moonShown ? Self.moonView : Self.earthView) / pose.zoom
+        if parts.lastDistance != distance {
+            parts.lastDistance = distance
+            SCNTransaction.begin()
+            SCNTransaction.animationDuration = (pose.animated || moonChanged) && !first ? 0.9 : 0
+            SCNTransaction.animationTimingFunction = CAMediaTimingFunction(name: .easeOut)
+            SCNTransaction.completionBlock = { [weak parts] in
+                if let parts, parts.moonShown == false { parts.moon.isHidden = true }
+            }
+            parts.camera.position = SCNVector3(0, 0, Float(distance))
+            SCNTransaction.commit()
+        } else if !moonShown {
+            parts.moon.isHidden = true
+        }
     }
 
     private static let earthView = 4.45
@@ -444,6 +765,24 @@ private struct GlobeView: UIViewRepresentable {
     float lit = 0.35 + 0.65 * pow(clamp(facing, 0.0, 1.0), 0.6);
     float3 colour = _surface.diffuse.rgb * (lit * day * 1.25 + 0.035);
     _surface.diffuse = float4(colour, 1.0);
+    """
+
+    /// White in sunlight, warm at dusk, and all but gone at night, when
+    /// the city lights show through.
+    private static let cloudShader = """
+    #pragma arguments
+    float3 sunDir;
+    #pragma transparent
+    #pragma body
+    float3 toSun = normalize((scn_node.modelViewTransform * float4(sunDir, 0.0)).xyz);
+    float facing = dot(normalize(_surface.normal), toSun);
+    float day = smoothstep(-0.12, 0.18, facing);
+    float lit = 0.35 + 0.65 * pow(clamp(facing, 0.0, 1.0), 0.55);
+    float dusk = smoothstep(-0.10, 0.06, facing) * (1.0 - smoothstep(0.06, 0.30, facing));
+    float3 tint = mix(float3(1.0), float3(1.15, 0.82, 0.62), dusk * 0.6);
+    float cover = _surface.diffuse.r;
+    float alpha = cover * 0.92 * day;
+    _output.color = float4(tint * lit * alpha, alpha);
     """
 
     private static let airShader = """

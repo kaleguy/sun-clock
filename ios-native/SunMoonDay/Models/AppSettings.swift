@@ -42,4 +42,7 @@ enum SettingsKey {
     static let noonAtTop = "sunClock_noonAtTop"
     /// Whether the moon is out on the globe screen.
     static let globeMoon = "sunClock_globeMoon"
+    static let globeClouds = "sunClock_globeClouds"
+    static let globeSpin = "sunClock_globeSpin"
+    static let globeEquator = "sunClock_globeEquator"
 }

@@ -91,7 +91,7 @@ struct ContentView: View {
                 )
                     .tag(AppPage.tree)
 
-                GlobeScreen(date: now, city: city)
+                GlobeScreen(date: now, city: city, isActive: page == .globe && scenePhase == .active)
                     .tag(AppPage.globe)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))

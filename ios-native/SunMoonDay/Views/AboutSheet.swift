@@ -133,7 +133,12 @@ struct AboutSheet: View {
                 .padding(.bottom, 8)
             guideText("The Earth as it is lit right now: daylight on the side facing the sun, city lights on the night side, and dusk along the line between them. The gold dot is your city.")
             guideText("Drag the globe to turn it and pinch to zoom. Tap the city's name, or the small target at the globe's lower right, to turn it back to your city. To change screens, swipe above or below the globe.")
-            guideText("The moon button at the lower left brings out the moon and stands back to make room for it. It is over the right part of the Earth and lit by the same sun, so it shows its true phase; turn the globe to find it when it is round the far side. It is drawn its true size but far closer than the real one, which would be thirty Earths away.")
+            guideText("The sliders icon at the globe's lower left opens five options at the top of the screen.")
+            guideText("Clouds lays the cloud cover over the daylit side.")
+            guideText("Moon brings out the moon and stands back to make room for it. It is over the right part of the Earth and lit by the same sun, so it shows its true phase; turn the globe to find it when it is round the far side. It is drawn its true size but far closer than the real one, which would be thirty Earths away.")
+            guideText("Equator draws a fine line round the middle of the Earth.")
+            guideText("Spin sets the globe turning by itself with the pole upright, once a minute. While it spins it can't be dragged, and the screens can be swiped anywhere.")
+            guideText("Orbit plays a month through in two minutes, from fifteen days ago to fifteen days ahead, to show the moon going once round the Earth and through its phases. The line above the globe shows the day it has reached, with today in the middle. The view stays still against the sun, so the Earth turns once for each day. Tap Orbit again to stop.")
             guideText("Imagery: NASA Blue Marble, Black Marble and Lunar Reconnaissance Orbiter.")
         }
     }
