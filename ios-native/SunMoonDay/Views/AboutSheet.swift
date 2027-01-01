@@ -6,6 +6,7 @@ struct AboutSheet: View {
     @Binding var backgroundMode: BackgroundMode
     @Binding var showWeather: Bool
     @Binding var noonAtTop: Bool
+    @Binding var keepAwake: Bool
 
     let sunTimes: Astronomy.SunTimes
     let moonTimes: Astronomy.MoonTimes
@@ -27,7 +28,7 @@ struct AboutSheet: View {
             riseAndSetTimes
                 .padding(.bottom, 24)
 
-            Text("A real-time astronomical clock showing the time of day, Earth's position in its yearly orbit around the Sun, and the current moon phase. There are three screens: swipe left and right to move between them.")
+            Text("A real-time astronomical clock showing the time of day, Earth's position in its yearly orbit around the Sun, and the current moon phase. There are three screens: swipe left and right to move between them. On an iPad turned on its side, all three are shown together.")
                 .font(.system(size: 16, weight: .light))
                 .foregroundStyle(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
@@ -214,6 +215,31 @@ struct AboutSheet: View {
                     .buttonStyle(.plain)
                 }
                 Text("US cities only (NOAA)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.25))
+            }
+
+            VStack(spacing: 4) {
+                HStack(spacing: 12) {
+                    Text("Keep screen on:")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.4))
+                    Button {
+                        keepAwake.toggle()
+                    } label: {
+                        Text(keepAwake ? "On" : "Off")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.white.opacity(0.6))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(.white.opacity(0.2), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text("Only while plugged in")
                     .font(.system(size: 11))
                     .foregroundStyle(.white.opacity(0.25))
             }

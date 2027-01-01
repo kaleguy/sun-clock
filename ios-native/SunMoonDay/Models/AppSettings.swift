@@ -45,4 +45,6 @@ enum SettingsKey {
     static let globeClouds = "sunClock_globeClouds"
     static let globeSpin = "sunClock_globeSpin"
     static let globeEquator = "sunClock_globeEquator"
+    /// Keep the display lit while the device is on power.
+    static let keepAwake = "sunClock_keepAwake"
 }

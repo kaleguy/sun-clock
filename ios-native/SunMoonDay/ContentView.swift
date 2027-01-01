@@ -7,7 +7,10 @@ struct ContentView: View {
     @AppStorage(SettingsKey.page) private var page = AppPage.clock
     @AppStorage(SettingsKey.noonAtTop) private var noonAtTop = false
 
+    @AppStorage(SettingsKey.keepAwake) private var keepAwake = false
+
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var widthClass
 
     @State private var now = Date()
     @State private var weather = WeatherService()
@@ -75,30 +78,48 @@ struct ContentView: View {
     // MARK: - Body
 
     var body: some View {
-        ZStack {
-            sky.color
-                .ignoresSafeArea()
-                .animation(.easeInOut(duration: 0.5), value: sky.color)
+        GeometryReader { proxy in
+            // An iPad on its side has room for all three screens at once.
+            let sideBySide = widthClass == .regular && proxy.size.width > proxy.size.height
 
-            TabView(selection: $page) {
-                clockScreen
-                    .tag(AppPage.clock)
+            ZStack {
+                sky.color
+                    .ignoresSafeArea()
+                    .animation(.easeInOut(duration: 0.5), value: sky.color)
 
-                TreeScreen(
-                    hour: decimalHours, sunTimes: clockSunTimes, moonPhase: moonPhase, sky: sky,
-                    latitude: city.latitude, dayOfYear: Astronomy.dayOfYear(now), moonTimes: moonTimes,
-                    onTapMoon: { presentedSheet = .day }
-                )
-                    .tag(AppPage.tree)
+                if sideBySide {
+                    // The tree's sky and the globe's space run to the edges
+                    // of the display; the first screen keeps clear of them.
+                    HStack(spacing: 0) {
+                        clockScreen
+                            .padding(proxy.safeAreaInsets)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        columnRule
+                        treeScreen
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                        columnRule
+                        globeScreen(isActive: scenePhase == .active)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                    }
+                    .ignoresSafeArea()
+                } else {
+                    TabView(selection: $page) {
+                        clockScreen
+                            .tag(AppPage.clock)
+                        treeScreen
+                            .tag(AppPage.tree)
+                        globeScreen(isActive: page == .globe && scenePhase == .active)
+                            .tag(AppPage.globe)
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    // The tree screen's sky runs to the edges of the display.
+                    .ignoresSafeArea()
 
-                GlobeScreen(date: now, city: city, isActive: page == .globe && scenePhase == .active)
-                    .tag(AppPage.globe)
+                    pageIndicator
+                }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            // The tree screen's sky runs to the edges of the display.
-            .ignoresSafeArea()
-
-            pageIndicator
         }
         // Keeps the status bar legible when the daylight sky turns white.
         .preferredColorScheme(sky.isBright ? .light : .dark)
@@ -106,6 +127,15 @@ struct ContentView: View {
         .onChange(of: cityIndex) { reloadWeather() }
         .onChange(of: showWeather) { reloadWeather() }
         .task { reloadWeather() }
+        .task {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            updateIdleTimer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+            updateIdleTimer()
+        }
+        .onChange(of: keepAwake) { updateIdleTimer() }
+        .onChange(of: scenePhase) { updateIdleTimer() }
         .sheet(item: $presentedSheet) { sheet in
             switch sheet {
             case .about:
@@ -117,6 +147,7 @@ struct ContentView: View {
                     ),
                     showWeather: $showWeather,
                     noonAtTop: $noonAtTop,
+                    keepAwake: $keepAwake,
                     sunTimes: sunTimes,
                     moonTimes: moonTimes
                 )
@@ -192,6 +223,25 @@ struct ContentView: View {
         }
     }
 
+    private var treeScreen: some View {
+        TreeScreen(
+            hour: decimalHours, sunTimes: clockSunTimes, moonPhase: moonPhase, sky: sky,
+            latitude: city.latitude, dayOfYear: Astronomy.dayOfYear(now), moonTimes: moonTimes,
+            onTapMoon: { presentedSheet = .day }
+        )
+    }
+
+    private func globeScreen(isActive: Bool) -> some View {
+        GlobeScreen(date: now, city: city, isActive: isActive)
+    }
+
+    /// A hairline between the screens when they stand side by side.
+    private var columnRule: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.14))
+            .frame(width: 1)
+    }
+
     // MARK: - Chrome
 
     /// A pair of dots hinting that the screens can be swiped. Drawn over the
@@ -251,6 +301,14 @@ struct ContentView: View {
             if Task.isCancelled { break }
             now = Date()
         }
+    }
+
+    /// With the option on, the display stays lit for as long as the device
+    /// is on power; on battery it sleeps as usual.
+    private func updateIdleTimer() {
+        let state = UIDevice.current.batteryState
+        let onPower = state == .charging || state == .full
+        UIApplication.shared.isIdleTimerDisabled = keepAwake && onPower
     }
 
     private func reloadWeather() {
